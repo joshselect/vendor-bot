@@ -1,69 +1,176 @@
-import Image from "next/image";
+import { getEvents } from "@/actions/events";
+import { H2, H3, H4, Large, Muted, P } from "@/components/typography";
+import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import { usd } from "@/lib/utils";
+import Link from "next/link";
+import { getOverview } from "@/actions/overview";
+import { ArrowRightIcon } from "@phosphor-icons/react/ssr";
 
-export default function Home() {
+export const instant = false;
+
+export default async function Home() {
+  const [events, summary] = await Promise.all([getEvents(), getOverview()]);
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+    <>
+      <header className="flex flex-wrap items-center justify-between gap-4">
+        <H2>Overview</H2>
+        <div className="flex gap-3">
+          <Button
+            nativeButton={false}
+            variant="outline"
+            render={<Link href="/vendors" />}
           >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+            View vendors
+            <ArrowRightIcon aria-hidden="true" />
+          </Button>
+          <Button nativeButton={false} render={<Link href="/events/new" />}>
+            Create event
+          </Button>
         </div>
-      </main>
-    </div>
+      </header>
+      <div className="bg-sidebar-accent p-6 rounded-lg [column-rule:1px_solid_var(--sidebar-ring)] columns-3 gap-x-12">
+        <section>
+          <H3>{summary.applications}</H3>
+          <P>Applications to review</P>
+          <Button
+            nativeButton={false}
+            render={<Link href="/applications" />}
+            variant="outline"
+            size="sm"
+            className="mt-4"
+          >
+            Review applications
+            <ArrowRightIcon aria-hidden="true" />
+          </Button>
+        </section>
+        <section>
+          <H3>{summary.payments}</H3>
+          <P>Payments to verify</P>
+          <Button
+            nativeButton={false}
+            render={<Link href="/payments" />}
+            variant="outline"
+            size="sm"
+            className="mt-4"
+          >
+            Review payments
+            <ArrowRightIcon aria-hidden="true" />
+          </Button>
+        </section>
+        <section>
+          <H3>{summary.conversations}</H3>
+          <P>Conversations need a reply</P>
+          <Button
+            nativeButton={false}
+            render={<Link href="/conversations" />}
+            variant="outline"
+            size="sm"
+            className="mt-4"
+          >
+            Open conversations
+            <ArrowRightIcon aria-hidden="true" />
+          </Button>
+        </section>
+      </div>
+      <Collapsible defaultOpen className="flex flex-col gap-3 mt-2">
+        <div className="flex justify-between">
+          <CollapsibleTrigger nativeButton={false} render={<H4 />}>
+            Active events
+          </CollapsibleTrigger>
+          <Button
+            nativeButton={false}
+            variant="outline"
+            size="sm"
+            render={<Link href="/events" />}
+          >
+            View all events
+            <ArrowRightIcon aria-hidden="true" />
+          </Button>
+        </div>
+        <CollapsibleContent>
+          {events
+            .filter((e) => e.status === "open")
+            .map((e) => (
+              <div
+                key={e.id}
+                className="border border-sidebar-ring/50 p-6 rounded-lg grid grid-cols-[2fr_2fr_1fr_1fr] grid-rows-1 items-center gap-8"
+              >
+                <section>
+                  <Large>{e.name}</Large>
+                  <Muted className="space-x-1">
+                    <span>
+                      {e.startsAt?.toLocaleDateString("en-US", {
+                        timeZone: e.timezone,
+                        dateStyle: "long",
+                      }) ?? "Date not set"}
+                    </span>
+                    <span>&bull;</span>
+                    <span>{e.location}</span>
+                  </Muted>
+                  <P className="capitalize text-xs mt-3 text-chart-5">
+                    {e.status}
+                  </P>
+                </section>
+                <section>
+                  <P>
+                    {e.confirmedSpots} confirmed · {e.heldSpots} held
+                    {e.openSpots !== null && ` · ${e.openSpots} open`}
+                  </P>
+                  {e.totalSpots !== null && (
+                    <Progress
+                      value={e.confirmedSpots + e.heldSpots}
+                      max={e.totalSpots}
+                      className="relative mt-3 overflow-hidden rounded-full **:data-[slot=progress-track]:h-1.5 **:data-[slot=progress-indicator]:bg-primary/40"
+                      aria-label={`${e.confirmedSpots} confirmed and ${e.heldSpots} held out of ${e.totalSpots} spots`}
+                    >
+                      <div
+                        aria-hidden="true"
+                        className="absolute inset-y-0 left-0 z-10 bg-primary"
+                        style={{
+                          width: `${(e.confirmedSpots / e.totalSpots) * 100}%`,
+                        }}
+                      />
+                    </Progress>
+                  )}
+                </section>
+                <section className="space-y-3">
+                  <Muted>{e.totalSpots} spots</Muted>
+                  <Muted>
+                    {e.defaultFeeCents === null
+                      ? "Fee not set"
+                      : `${usd.format(e.defaultFeeCents / 100)} default fee`}
+                  </Muted>
+                </section>
+                <section className="flex flex-wrap gap-2">
+                  <Button
+                    nativeButton={false}
+                    variant="outline"
+                    size="sm"
+                    render={<Link href={`/events/${e.id}/edit`} />}
+                  >
+                    Edit event
+                    <ArrowRightIcon aria-hidden="true" />
+                  </Button>
+                  <Button
+                    nativeButton={false}
+                    variant="outline"
+                    size="sm"
+                    render={<Link href={`/events/${e.id}/invite`} />}
+                  >
+                    Invite vendors
+                    <ArrowRightIcon aria-hidden="true" />
+                  </Button>
+                </section>
+              </div>
+            ))}
+        </CollapsibleContent>
+      </Collapsible>
+    </>
   );
 }
