@@ -1,0 +1,81 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "7b6eb8fd-92e8-4ee6-a553-47f6e32a0b18",
+  "prevIds": [
+    "c08a17c8-2e86-4d32-a91c-925e9c50407d"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "vendors",
+        "vendorCode"
+      ],
+      "writes": [
+        "s|col|public.vendors.vendorCode",
+        "n|col|public.vendors.vendorCode",
+        "e|col|public.vendors.vendorCode"
+      ],
+      "reads": [
+        "n|tbl|public.vendors",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_unique",
+      "statementTarget": [
+        "table",
+        "public",
+        "vendors"
+      ],
+      "writes": [
+        "s|uq|public.vendors.vendors_vendorCode_key",
+        "n|uq|public.vendors.vendors_vendorCode_key",
+        "e|uq|public.vendors.vendors_vendorCode_key",
+        "n|con|public.vendors.vendors_vendorCode_key",
+        "n|rel|public.vendors_vendorCode_key"
+      ],
+      "reads": [
+        "n|tbl|public.vendors",
+        "n|sch|public",
+        "n|col|public.vendors.vendorCode"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vendors",
+        "name": "vendorCode",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'V-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12))",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vendors",
+        "name": "vendors_vendorCode_key",
+        "nameExplicit": false,
+        "columns": [
+          "vendorCode"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    }
+  ]
+}

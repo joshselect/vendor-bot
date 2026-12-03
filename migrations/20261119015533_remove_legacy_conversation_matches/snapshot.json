@@ -1,0 +1,55 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "6942e517-6c5e-46cb-b019-e7c7e7c3d694",
+  "prevIds": [
+    "7b6eb8fd-92e8-4ee6-a553-47f6e32a0b18"
+  ],
+  "footprints": [
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "conversation_matches"
+      ],
+      "writes": [
+        "s|tbl|public.conversation_matches",
+        "n|tbl|public.conversation_matches",
+        "e|tbl|public.conversation_matches",
+        "n|rel|public.conversation_matches",
+        "n|type|public.conversation_matches"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"conversation_matches\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"conversation_matches\",\"chatId\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"conversation_matches\",\"vendorId\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"conversation_matches\",\"createdAt\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"conversation_matches\",\"conversation_matches_vendorId_vendors_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"conversation_matches\",\"conversation_matches_pkey\"]"
+    }
+  ]
+}

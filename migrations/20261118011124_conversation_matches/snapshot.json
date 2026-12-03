@@ -1,0 +1,145 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "2111d9fb-4d1c-4194-a59a-a3194746480b",
+  "prevIds": [
+    "7a741920-1fb0-4646-b71e-222593c1767e"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "conversation_matches"
+      ],
+      "writes": [
+        "s|tbl|public.conversation_matches",
+        "n|tbl|public.conversation_matches",
+        "e|tbl|public.conversation_matches",
+        "n|rel|public.conversation_matches",
+        "n|type|public.conversation_matches",
+        "n|rel|public.conversation_matches_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "conversation_matches"
+      ],
+      "writes": [
+        "s|fk|public.conversation_matches.conversation_matches_vendorId_vendors_id_fkey",
+        "n|fk|public.conversation_matches.conversation_matches_vendorId_vendors_id_fkey",
+        "e|fk|public.conversation_matches.conversation_matches_vendorId_vendors_id_fkey",
+        "n|con|public.conversation_matches.conversation_matches_vendorId_vendors_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.conversation_matches",
+        "n|sch|public",
+        "n|tbl|public.vendors",
+        "n|sch|public",
+        "n|col|public.conversation_matches.vendorId",
+        "n|col|public.vendors.id",
+        "e|uniqueness|public.vendors.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "conversation_matches",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "conversation_matches",
+        "name": "chatId",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "conversation_matches",
+        "name": "vendorId",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "conversation_matches",
+        "name": "createdAt",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "conversation_matches",
+        "name": "conversation_matches_vendorId_vendors_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "vendorId"
+        ],
+        "schemaTo": "public",
+        "tableTo": "vendors",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "NO ACTION",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "conversation_matches",
+        "name": "conversation_matches_pkey",
+        "columns": [
+          "chatId"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    }
+  ]
+}

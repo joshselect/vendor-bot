@@ -1,0 +1,2 @@
+ALTER TABLE "vendors" ADD COLUMN "vendorCode" text DEFAULT 'V-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12)) NOT NULL;--> statement-breakpoint
+ALTER TABLE "vendors" ADD CONSTRAINT "vendors_vendorCode_key" UNIQUE("vendorCode");
