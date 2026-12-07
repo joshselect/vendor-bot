@@ -1,6 +1,6 @@
 "use client";
 
-import { searchAddresses } from "@/actions/addresses";
+import type { searchAddresses } from "@/actions/addresses";
 import {
   Combobox,
   ComboboxInput,
@@ -44,11 +44,24 @@ export function EventAddress({
   useEffect(() => {
     if (query.trim().length < 3 || query === selected?.label) return;
     let active = true;
+    const controller = new AbortController();
     const timer = setTimeout(async () => {
       setLoading(true);
       try {
-        const next = await searchAddresses(query);
+        const response = await fetch(
+          `/api/addresses?${new URLSearchParams({ text: query })}`,
+          { signal: controller.signal },
+        );
+        if (!response.ok) throw new Error("Address search failed");
+        const next: Awaited<ReturnType<typeof searchAddresses>> =
+          await response.json();
         if (active) setResult(next);
+      } catch {
+        if (active)
+          setResult({
+            addresses: [],
+            error: "Address search is unavailable. Try again.",
+          });
       } finally {
         if (active) setLoading(false);
       }
@@ -56,6 +69,7 @@ export function EventAddress({
     return () => {
       active = false;
       clearTimeout(timer);
+      controller.abort();
     };
   }, [query, selected]);
 
