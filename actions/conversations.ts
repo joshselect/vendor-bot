@@ -3,7 +3,18 @@
 import { photon, photonProjectId, whatsappResourceId } from "@/lib/photon";
 import { getVendor, getVendors } from "@/actions/vendors";
 import { db } from "@/db/drizzle";
-import { eq, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  lte,
+  or,
+  sql,
+} from "drizzle-orm";
 import type {
   Space,
   Message,
@@ -17,42 +28,17 @@ import {
   sendConversationText,
   storeMessage,
 } from "@/lib/messages";
-import { conversations as conversationRecords } from "@/db/schema";
+import {
+  conversations as conversationRecords,
+  messages as messageRecords,
+} from "@/db/schema";
+import type { ConversationMessage, ReplyState } from "@/lib/conversation";
 
-export async function getConversation(
-  chatId: string,
-  pageToken?: string,
-  pageSize = 50,
-) {
+export async function getConversation(chatId: string) {
   if (!/^pho_spc_[0-9a-hjkmnp-tv-z]{26}$/.test(chatId)) notFound();
   const local = await ensureConversation(chatId);
-  const [page, vendors, deletions] = await Promise.all([
-    photon.projects.listMessages({
-      path: { id: photonProjectId },
-      query: {
-        platform: "whatsapp_business",
-        resourceId: whatsappResourceId,
-        excludeContentTypes:
-          "message.delete,message.read,space.typing.update,space.participants.update,space.profile.share,reaction,poll.update,poll.vote",
-        spaceId: chatId,
-        order: "desc",
-        pageSize,
-        pageToken,
-      },
-    }),
-    getVendors(),
-    getConversationDeletions(chatId),
-  ]);
+  const vendors = await getVendors();
   const vendor = vendors.find((vendor) => vendor.id === local.vendorId) ?? null;
-  const messages: Message[] = page.items;
-  await Promise.all(
-    messages
-      .filter(
-        (message): message is WhatsappBusinessMessage =>
-          message.platform === "whatsapp_business",
-      )
-      .map((message) => storeMessage(message, local.id)),
-  );
   return {
     id: chatId,
     title: vendor
@@ -66,21 +52,93 @@ export async function getConversation(
       lastName,
       shopName,
     })),
-    senderId: local.senderId,
-    localId: local.id,
     followUpAt: local.followUpAt,
+  };
+}
+
+export async function getConversationMessages(
+  chatId: string,
+  pageToken?: string,
+) {
+  const local = await ensureConversation(chatId);
+  const [page, deletions] = await Promise.all([
+    photon.projects.listMessages({
+      path: { id: photonProjectId },
+      query: {
+        platform: "whatsapp_business",
+        resourceId: whatsappResourceId,
+        excludeContentTypes:
+          "message.delete,message.read,space.typing.update,space.participants.update,space.profile.share,reaction,poll.update,poll.vote",
+        spaceId: chatId,
+        order: "desc",
+        pageSize: 50,
+        pageToken,
+      },
+    }),
+    pageToken
+      ? Promise.resolve<string[]>([])
+      : getConversationDeletions(chatId),
+  ]);
+  const messages = page.items.filter(
+    (message): message is WhatsappBusinessMessage =>
+      message.platform === "whatsapp_business",
+  );
+  await Promise.all(messages.map((message) => storeMessage(message, local.id)));
+  const oldest = messages.at(-1)?.createdAt;
+  const saved = await db
+    .select()
+    .from(messageRecords)
+    .where(
+      and(
+        eq(messageRecords.conversationId, local.id),
+        or(
+          inArray(
+            messageRecords.externalMessageId,
+            messages.map((message) => message.id),
+          ),
+          and(
+            isNotNull(messageRecords.requestKey),
+            oldest
+              ? gte(messageRecords.createdAt, new Date(oldest))
+              : undefined,
+            pageToken && messages[0]
+              ? lte(messageRecords.createdAt, new Date(messages[0].createdAt))
+              : undefined,
+          ),
+        ),
+      ),
+    )
+    .orderBy(asc(messageRecords.createdAt), asc(messageRecords.id));
+  const remote = new Map(messages.map((message) => [message.id, message]));
+  const timeline: ConversationMessage[] = saved.map((message) => {
+    const observed = message.externalMessageId
+      ? remote.get(message.externalMessageId)
+      : undefined;
+    return {
+      id: message.id,
+      externalId: message.externalMessageId,
+      requestKey: message.requestKey,
+      direction: message.direction,
+      content: observed?.content ?? {
+        type: "text",
+        format: "plain",
+        text: message.body ?? "",
+      },
+      status: message.status,
+      error: message.error,
+      createdAt: message.createdAt.toISOString(),
+    };
+  });
+  return {
     deletedMessageIds: deletions,
-    messages: messages
-      .filter(
-        (message): message is WhatsappBusinessMessage =>
-          message.platform === "whatsapp_business",
-      )
-      .toReversed(),
+    remoteMessageIds: messages.map((message) => message.id),
+    messages: timeline,
     nextPageToken: page.nextPageToken,
   };
 }
 
-async function getConversationDeletions(chatId: string) {
+export async function getConversationDeletions(chatId: string) {
+  await ensureConversation(chatId);
   const deleted = new Set<string>();
   let pageToken: string | undefined;
   do {
@@ -115,17 +173,20 @@ async function getConversationDeletions(chatId: string) {
 }
 
 export async function getConversationInbox(pageToken?: string) {
-  const page = await photon.projects.listSpaces({
-    path: { id: photonProjectId },
-    query: {
-      platform: "whatsapp_business",
-      messageResourceId: whatsappResourceId,
-      orderBy: "last_message_created_at",
-      order: "desc",
-      pageSize: 20,
-      pageToken,
-    },
-  });
+  const [page, vendors] = await Promise.all([
+    photon.projects.listSpaces({
+      path: { id: photonProjectId },
+      query: {
+        platform: "whatsapp_business",
+        messageResourceId: whatsappResourceId,
+        orderBy: "last_message_created_at",
+        order: "desc",
+        pageSize: 20,
+        pageToken,
+      },
+    }),
+    getVendors(),
+  ]);
   const spaces: Space[] = page.items;
   const items = await Promise.all(
     spaces
@@ -134,21 +195,69 @@ export async function getConversationInbox(pageToken?: string) {
           space.platform === "whatsapp_business",
       )
       .map(async (space) => {
-        const conversation = await getConversation(space.id, undefined, 1);
-        const last = conversation.messages.at(-1);
+        const [existing] = await db
+          .select()
+          .from(conversationRecords)
+          .where(eq(conversationRecords.externalConversationId, space.id));
+        const conversation = existing ?? (await ensureConversation(space.id));
+        const vendor = vendors.find(
+          (vendor) => vendor.id === conversation.vendorId,
+        );
+        const page = await photon.projects.listMessages({
+          path: { id: photonProjectId },
+          query: {
+            platform: "whatsapp_business",
+            resourceId: whatsappResourceId,
+            spaceId: space.id,
+            pageSize: 1,
+            order: "desc",
+            excludeContentTypes:
+              "message.read,space.typing.update,space.participants.update,space.profile.share,reaction,poll.update,poll.vote",
+          },
+        });
+        const last = page.items.find(
+          (message): message is WhatsappBusinessMessage =>
+            message.platform === "whatsapp_business",
+        );
+        if (last) await storeMessage(last, conversation.id);
+        const [outgoing] = await db
+          .select()
+          .from(messageRecords)
+          .where(
+            and(
+              eq(messageRecords.conversationId, conversation.id),
+              eq(messageRecords.direction, "outbound"),
+              inArray(messageRecords.status, ["sent", "delivered", "read"]),
+            ),
+          )
+          .orderBy(desc(messageRecords.createdAt))
+          .limit(1);
+        const localLast =
+          outgoing &&
+          (!last ||
+            outgoing.createdAt.getTime() >= new Date(last.createdAt).getTime());
+        const deleted =
+          last?.content.type === "message.delete" &&
+          (last.status === "received" ||
+            last.status === "accepted" ||
+            last.status === "delivered");
         return {
-          id: conversation.id,
-          title: conversation.title,
-          handle: conversation.handle,
-          matched: conversation.vendor !== null,
+          id: space.id,
+          title: vendor
+            ? vendor.shopName || `${vendor.firstName} ${vendor.lastName}`
+            : conversation.displayName || conversation.phone,
+          handle: conversation.phone,
+          matched: Boolean(vendor),
           needsReply: Boolean(
+            !localLast &&
             last &&
-            !conversation.deletedMessageIds.includes(last.id) &&
+            !deleted &&
             last.sentBy.platform === "whatsapp_business" &&
             last.sentBy.id !== conversation.senderId,
           ),
-          preview:
-            last && conversation.deletedMessageIds.includes(last.id)
+          preview: localLast
+            ? outgoing.body || "Message"
+            : deleted
               ? "Message deleted"
               : last?.content.type === "text" ||
                   last?.content.type === "text.update"
@@ -162,10 +271,13 @@ export async function getConversationInbox(pageToken?: string) {
                         ? "Attachments"
                         : "Conversation activity"
                   : "No messages yet.",
-          updatedAt: last?.createdAt,
+          updatedAt: localLast
+            ? outgoing.createdAt.toISOString()
+            : last?.createdAt,
         };
       }),
   );
+  items.sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
   return { items, nextPageToken: page.nextPageToken };
 }
 
@@ -177,7 +289,7 @@ export async function matchConversationVendor(
   const vendorId = formData.get("vendorId");
   if (typeof vendorId !== "string" || !(await getVendor(vendorId)))
     return { error: "Select a vendor." };
-  await getConversation(chatId);
+  await ensureConversation(chatId);
   await db
     .update(conversationRecords)
     .set({ vendorId })
@@ -189,9 +301,9 @@ export async function matchConversationVendor(
 
 export async function replyToConversation(
   chatId: string,
-  _previous: { error: string; text: string; requestId: string },
+  _previous: ReplyState,
   formData: FormData,
-) {
+): Promise<ReplyState> {
   const text =
     typeof formData.get("message") === "string"
       ? String(formData.get("message")).trim()
@@ -200,16 +312,44 @@ export async function replyToConversation(
     typeof formData.get("requestId") === "string"
       ? String(formData.get("requestId"))
       : "";
-  const failure = (error: string) => ({ error, text, requestId });
+  const failure = (error: string): ReplyState => ({
+    error,
+    text,
+    requestId,
+    message: null,
+  });
   if (!text || text.length > 4096)
     return failure("Enter a message with 1 to 4,096 characters.");
   if (!/^[0-9a-f-]{36}$/i.test(requestId))
     return failure("Reload this conversation before sending.");
   const result = await sendConversationText(chatId, text, requestId);
-  if (result.error) return failure(result.error);
-  revalidatePath("/conversations");
-  revalidatePath(`/conversations/${chatId}`);
-  return { error: "", text: "", requestId: crypto.randomUUID() };
+  const conversation = await ensureConversation(chatId);
+  const [saved] = await db
+    .select()
+    .from(messageRecords)
+    .where(
+      and(
+        eq(messageRecords.requestKey, requestId),
+        eq(messageRecords.conversationId, conversation.id),
+      ),
+    );
+  return {
+    error: result.error,
+    text: result.error ? text : "",
+    requestId: result.error ? requestId : crypto.randomUUID(),
+    message: saved
+      ? {
+          id: saved.id,
+          externalId: saved.externalMessageId,
+          requestKey: saved.requestKey,
+          direction: saved.direction,
+          content: { type: "text", format: "plain", text: saved.body ?? "" },
+          status: saved.status,
+          error: saved.error,
+          createdAt: saved.createdAt.toISOString(),
+        }
+      : null,
+  };
 }
 
 export async function updateConversation(

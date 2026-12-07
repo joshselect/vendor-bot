@@ -10,12 +10,66 @@ import {
 import { PaperPlaneTiltIcon, SpinnerGapIcon } from "@phosphor-icons/react";
 import { Field, FieldLabel, FieldError } from "@/components/ui/field";
 import { useActionState, useState } from "react";
+import type { ConversationMessage, ReplyState } from "@/lib/conversation";
 
-export function ConversationReply({ chatId }: { chatId: string }) {
+export function ConversationReply({
+  chatId,
+  onMessage,
+  onSent,
+}: {
+  chatId: string;
+  onMessage: (message: ConversationMessage) => void;
+  onSent: () => void;
+}) {
   const [requestId] = useState(() => crypto.randomUUID());
+  const [draft, setDraft] = useState("");
   const [state, action, pending] = useActionState(
-    replyToConversation.bind(null, chatId),
-    { error: "", text: "", requestId },
+    async (previous: ReplyState, form: FormData): Promise<ReplyState> => {
+      const text = String(form.get("message") ?? "").trim();
+      const attemptId =
+        previous.text && previous.text !== text
+          ? crypto.randomUUID()
+          : previous.requestId;
+      form.set("requestId", attemptId);
+      const optimistic: ConversationMessage = {
+        id: attemptId,
+        externalId: null,
+        requestKey: attemptId,
+        direction: "outbound",
+        content: { type: "text", format: "plain", text },
+        status: "queued",
+        error: null,
+        createdAt: new Date().toISOString(),
+      };
+      onMessage(optimistic);
+      try {
+        const result = await replyToConversation(chatId, previous, form);
+        onMessage(
+          result.message ?? {
+            ...optimistic,
+            status: "failed",
+            error: result.error,
+          },
+        );
+        if (!result.error) {
+          setDraft("");
+          onSent();
+        }
+        return result;
+      } catch {
+        const error =
+          "Sending wasn't confirmed. Check the conversation before sending again.";
+        onMessage({ ...optimistic, status: "unknown", error });
+        return {
+          ...previous,
+          requestId: attemptId,
+          error,
+          text,
+          message: null,
+        };
+      }
+    },
+    { error: "", text: "", requestId, message: null },
   );
   return (
     <form
@@ -32,7 +86,8 @@ export function ConversationReply({ chatId }: { chatId: string }) {
           <InputGroupTextarea
             id="message"
             name="message"
-            defaultValue={state.text}
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
             required
             maxLength={4096}
             disabled={pending}

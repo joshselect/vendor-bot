@@ -1,47 +1,65 @@
 "use client";
 
-import type { getConversationInbox } from "@/actions/conversations";
+import { getConversationInbox } from "@/actions/conversations";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import Link from "next/link";
-import { useEffect, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import { useLinkStatus } from "next/link";
+import { SpinnerGapIcon } from "@phosphor-icons/react";
 import { cn } from "@/lib/utils";
 
 export function ConversationInbox({
   inbox,
   chatId,
+  cursor,
 }: {
   inbox: Awaited<ReturnType<typeof getConversationInbox>>;
   chatId?: string;
+  cursor?: string;
 }) {
   const [search, setSearch] = useState("");
-  const router = useRouter();
-  const [refreshing, startRefresh] = useTransition();
+  const [currentInbox, setInbox] = useState(inbox);
+  const [previousInbox, setPreviousInbox] = useState(inbox);
+  if (previousInbox !== inbox) {
+    setPreviousInbox(inbox);
+    setInbox(inbox);
+  }
+  const [refreshError, setRefreshError] = useState("");
+  const refreshing = useRef(false);
 
   useEffect(() => {
-    if (refreshing) return;
-    let timer: ReturnType<typeof setInterval> | undefined;
-    const refresh = () => {
-      if (document.visibilityState === "visible")
-        startRefresh(() => router.refresh());
-    };
-    const onVisibilityChange = () => {
-      clearInterval(timer);
-      if (document.visibilityState === "visible") {
-        refresh();
-        timer = setInterval(refresh, 60_000);
+    let active = true;
+    const refresh = async () => {
+      if (document.visibilityState !== "visible" || refreshing.current) return;
+      refreshing.current = true;
+      try {
+        const updated = await getConversationInbox(cursor);
+        if (!active) return;
+        setInbox(updated);
+        setRefreshError("");
+      } catch {
+        if (!active) return;
+        setRefreshError(
+          "Inbox couldn't refresh. Refresh the page to try again.",
+        );
+      } finally {
+        refreshing.current = false;
       }
     };
-    if (document.visibilityState === "visible")
-      timer = setInterval(refresh, 60_000);
-    document.addEventListener("visibilitychange", onVisibilityChange);
+    const timer = setInterval(() => void refresh(), 60_000);
+    document.addEventListener("visibilitychange", refresh);
+    document.addEventListener("conversation-sent", refresh);
+    window.addEventListener("focus", refresh);
     return () => {
+      active = false;
       clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
+      document.removeEventListener("visibilitychange", refresh);
+      document.removeEventListener("conversation-sent", refresh);
+      window.removeEventListener("focus", refresh);
     };
-  }, [router, refreshing]);
+  }, [cursor, inbox]);
 
   return (
     <Tabs
@@ -72,18 +90,28 @@ export function ConversationInbox({
             value="reply"
             className="flex-none rounded-none px-0 text-xs data-active:font-semibold data-active:text-primary after:bg-primary group-data-horizontal/tabs:after:bottom-0"
           >
-            Needs reply {inbox.items.filter((item) => item.needsReply).length}
+            Needs reply{" "}
+            {currentInbox.items.filter((item) => item.needsReply).length}
           </TabsTrigger>
           <TabsTrigger
             value="unmatched"
             className="flex-none rounded-none px-0 text-xs data-active:font-semibold data-active:text-primary after:bg-primary group-data-horizontal/tabs:after:bottom-0"
           >
-            Unmatched {inbox.items.filter((item) => !item.matched).length}
+            Unmatched{" "}
+            {currentInbox.items.filter((item) => !item.matched).length}
           </TabsTrigger>
         </TabsList>
       </div>
+      {refreshError && (
+        <p
+          role="status"
+          className="border-b px-5 py-3 text-xs text-destructive"
+        >
+          {refreshError}
+        </p>
+      )}
       {["all", "reply", "unmatched"].map((filter) => {
-        const items = inbox.items.filter(
+        const items = currentInbox.items.filter(
           (item) =>
             `${item.title} ${item.handle} ${item.preview}`
               .toLowerCase()
@@ -124,6 +152,7 @@ export function ConversationInbox({
                       <span className="truncate text-sm font-semibold">
                         {item.title}
                       </span>
+                      <NavigationPending />
                       {item.updatedAt && (
                         <time
                           className="shrink-0 text-[11px] text-muted-foreground"
@@ -157,20 +186,20 @@ export function ConversationInbox({
               ))}
               {items.length === 0 && (
                 <p className="px-5 py-8 text-sm text-muted-foreground">
-                  {inbox.items.length === 0
+                  {currentInbox.items.length === 0
                     ? "No conversations yet."
                     : "No conversations match these filters."}
                 </p>
               )}
             </nav>
-            {inbox.nextPageToken && (
+            {currentInbox.nextPageToken && (
               <Button
                 nativeButton={false}
                 variant="link"
                 className="m-3"
                 render={
                   <Link
-                    href={`/conversations?cursor=${encodeURIComponent(inbox.nextPageToken)}`}
+                    href={`/conversations?cursor=${encodeURIComponent(currentInbox.nextPageToken)}`}
                   />
                 }
               >
@@ -182,4 +211,14 @@ export function ConversationInbox({
       })}
     </Tabs>
   );
+}
+
+function NavigationPending() {
+  const { pending } = useLinkStatus();
+  return pending ? (
+    <SpinnerGapIcon
+      className="size-3.5 shrink-0 animate-spin"
+      aria-label="Opening conversation"
+    />
+  ) : null;
 }

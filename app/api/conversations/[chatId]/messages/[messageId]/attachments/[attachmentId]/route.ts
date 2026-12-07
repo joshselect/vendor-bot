@@ -1,4 +1,4 @@
-import { getConversation } from "@/actions/conversations";
+import { getConversationDeletions } from "@/actions/conversations";
 import { photon, photonProjectId } from "@/lib/photon";
 import type { Message } from "@photon-ai/api";
 import { ApiError } from "@photon-ai/api";
@@ -23,8 +23,8 @@ export async function GET(
   ) {
     return new Response("Not found", { status: 404 });
   }
-  const conversation = await getConversation(chatId, undefined, 1);
-  if (conversation.deletedMessageIds.includes(messageId))
+  const deletions = await getConversationDeletions(chatId);
+  if (deletions.includes(messageId))
     return new Response("This message was deleted.", { status: 410 });
   try {
     const message: Message | undefined = await photon.projects.getMessage({

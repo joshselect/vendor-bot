@@ -11,7 +11,6 @@ export default async function Conversation({
   return (
     <Conversations
       chatId={chatId}
-      older={typeof query.older === "string" ? query.older : undefined}
       paymentMessage={
         typeof query.payment === "string" ? query.payment : undefined
       }
