@@ -136,6 +136,10 @@ export async function storeMessage(
         attachments,
         status: sql`case when ${messages.status} = 'read' and ${status} in ('sent', 'delivered', 'queued') then 'read'::message_status else ${status}::message_status end`,
         externalUpdatedAt: data.externalUpdatedAt,
+        error:
+          status === "sent" || status === "delivered"
+            ? null
+            : messages.error,
       },
       setWhere: sql`${messages.externalUpdatedAt} is null or ${messages.externalUpdatedAt} <= ${data.externalUpdatedAt}`,
     })
@@ -188,7 +192,7 @@ export async function sendConversationText(
     .select()
     .from(messages)
     .where(eq(messages.requestKey, requestKey));
-  if (queued.body !== body)
+  if (queued.conversationId !== conversation.id || queued.body !== body)
     return {
       error:
         "This send attempt contains a different message. Reload before sending.",
