@@ -17,6 +17,7 @@ import {
   UsersThreeIcon,
   ChatsCircleIcon,
   MoneyWavyIcon,
+  ListChecksIcon,
 } from "@phosphor-icons/react/ssr";
 import { PropsWithChildren } from "react";
 import { usePathname } from "next/navigation";
@@ -91,6 +92,16 @@ export function AppSidebar() {
             >
               <MoneyWavyIcon weight="bold" />
               <SidebarButtonText>Payment review</SidebarButtonText>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              size="lg"
+              render={<Link href="/follow-ups" />}
+              isActive={pathname.startsWith("/follow-ups")}
+            >
+              <ListChecksIcon weight="bold" />
+              <SidebarButtonText>Follow-ups</SidebarButtonText>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
