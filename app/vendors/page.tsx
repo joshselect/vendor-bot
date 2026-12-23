@@ -1,4 +1,5 @@
-import { getVendors } from "@/actions/vendors";
+import { getVendors, getVendorEventHistory } from "@/actions/vendors";
+import { getVendorAudiences } from "@/actions/audiences";
 import { VendorList } from "@/components/vendor-list";
 import { H2 } from "@/components/typography";
 import { Button } from "@/components/ui/button";
@@ -7,7 +8,11 @@ import Link from "next/link";
 export const instant = false;
 
 export default async function Vendors() {
-  const vendors = await getVendors();
+  const [vendors, history, audiences] = await Promise.all([
+    getVendors(),
+    getVendorEventHistory(),
+    getVendorAudiences(),
+  ]);
   return (
     <>
       <header className="flex flex-wrap items-center justify-between gap-4">
@@ -16,7 +21,7 @@ export default async function Vendors() {
           Add vendor
         </Button>
       </header>
-      <VendorList vendors={vendors} />
+      <VendorList vendors={vendors} history={history} audiences={audiences} />
     </>
   );
 }
