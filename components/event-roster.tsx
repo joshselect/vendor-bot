@@ -1,6 +1,7 @@
 "use client";
 
 import type { getEvent, getEventRoster } from "@/actions/events";
+import type { getEventOutreach } from "@/actions/outreach";
 import { Muted, P } from "@/components/typography";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -29,9 +30,11 @@ import { ArrowRightIcon } from "@phosphor-icons/react";
 export function EventRoster({
   event,
   roster,
+  outreach,
 }: {
   event: NonNullable<Awaited<ReturnType<typeof getEvent>>>;
   roster: Awaited<ReturnType<typeof getEventRoster>>;
+  outreach: Awaited<ReturnType<typeof getEventOutreach>>;
 }) {
   const [search, setSearch] = useState("");
   const [bookingState, setBookingState] = useState("all");
@@ -59,6 +62,12 @@ export function EventRoster({
             className="data-active:font-semibold data-active:text-primary after:bg-primary"
           >
             Event details
+          </TabsTrigger>
+          <TabsTrigger
+            value="outreach"
+            className="data-active:font-semibold data-active:text-primary after:bg-primary"
+          >
+            Outreach history {outreach.length > 0 ? outreach.length : ""}
           </TabsTrigger>
         </TabsList>
       </div>
@@ -271,6 +280,94 @@ export function EventRoster({
             </dd>
           </div>
         </dl>
+      </TabsContent>
+      <TabsContent value="outreach">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Vendor</TableHead>
+              <TableHead>Template</TableHead>
+              <TableHead>Time</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>
+                <span className="sr-only">Conversation</span>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {outreach.map((entry) => {
+              const status = {
+                received: "Received",
+                queued: entry.externalMessageId ? "Accepted" : "Sending",
+                sent: "Sent",
+                delivered: "Delivered",
+                read: "Read",
+                failed: "Failed",
+                unknown: "Send unconfirmed",
+              }[entry.status];
+              const name =
+                entry.shopName ||
+                [entry.firstName, entry.lastName].filter(Boolean).join(" ") ||
+                entry.phone;
+              return (
+                <TableRow key={entry.id}>
+                  <TableCell>
+                    {entry.vendorId ? (
+                      <Link
+                        className="font-medium hover:underline"
+                        href={`/vendors/${entry.vendorId}`}
+                      >
+                        {name}
+                      </Link>
+                    ) : (
+                      name
+                    )}
+                    <Muted>{entry.phone}</Muted>
+                  </TableCell>
+                  <TableCell>
+                    {entry.templateName ?? "Freeform message"}
+                  </TableCell>
+                  <TableCell>
+                    {new Intl.DateTimeFormat("en-US", {
+                      timeZone: event.timezone,
+                      dateStyle: "medium",
+                      timeStyle: "short",
+                    }).format(entry.sentAt ?? entry.createdAt)}
+                  </TableCell>
+                  <TableCell className="max-w-80 whitespace-normal">
+                    <p>{status}</p>
+                    {entry.error && (
+                      <p className="mt-1 text-xs text-destructive">
+                        {entry.error}
+                      </p>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    <Button
+                      nativeButton={false}
+                      variant="outline"
+                      size="sm"
+                      render={<Link href={`/conversations/${entry.chatId}`} />}
+                    >
+                      Open conversation
+                      <ArrowRightIcon aria-hidden="true" />
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+            {!outreach.length && (
+              <TableRow>
+                <TableCell
+                  colSpan={5}
+                  className="py-12 text-center text-muted-foreground"
+                >
+                  No outreach has been sent for this event.
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
       </TabsContent>
     </Tabs>
   );

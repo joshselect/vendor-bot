@@ -38,31 +38,36 @@ import { useActionState } from "react";
 
 export function EventForm({
   event,
+  copyFrom,
 }: {
   event?: Awaited<ReturnType<typeof getEvent>>;
+  copyFrom?: Awaited<ReturnType<typeof getEvent>>;
 }) {
+  const initial = event ?? copyFrom;
   const isDraft = !event || event.status === "draft";
   const [state, action, pending] = useActionState(
     saveEvent.bind(null, event?.id ?? null),
     {
       error: "",
-      values: event
+      values: initial
         ? {
-            name: event.name,
-            date: event.date ?? "",
-            startTime: event.startTime ?? "",
-            endTime: event.endTime ?? "",
-            timezone: event.timezone,
-            location: event.location ?? "",
-            vendorInstructions: event.vendorInstructions ?? "",
-            totalSpots: event.totalSpots?.toString() ?? "",
+            name: copyFrom ? `${initial.name} (copy)` : initial.name,
+            date: copyFrom ? "" : (initial.date ?? ""),
+            startTime: initial.startTime ?? "",
+            endTime: initial.endTime ?? "",
+            timezone: initial.timezone,
+            location: initial.location ?? "",
+            vendorInstructions: initial.vendorInstructions ?? "",
+            totalSpots: initial.totalSpots?.toString() ?? "",
             defaultFee:
-              event.defaultFeeCents === null
+              initial.defaultFeeCents === null
                 ? ""
-                : (event.defaultFeeCents / 100).toFixed(2),
-            spaceDescription: event.spaceDescription ?? "",
-            paymentDeadline: event.paymentDeadlineDate ?? "",
-            status: event.status,
+                : (initial.defaultFeeCents / 100).toFixed(2),
+            spaceDescription: initial.spaceDescription ?? "",
+            paymentDeadline: copyFrom
+              ? ""
+              : (initial.paymentDeadlineDate ?? ""),
+            status: copyFrom ? "draft" : initial.status,
           }
         : {},
     },
@@ -75,6 +80,7 @@ export function EventForm({
       className="flex flex-col gap-7"
       aria-busy={pending}
     >
+      {copyFrom && <input type="hidden" name="copyFrom" value={copyFrom.id} />}
       {state.error && <FieldError>{state.error}</FieldError>}
       {!isDraft && (
         <Field className="max-w-sm">

@@ -1,4 +1,5 @@
 import { getEvent, getEventRoster } from "@/actions/events";
+import { getEventOutreach } from "@/actions/outreach";
 import { EventRoster } from "@/components/event-roster";
 import { H2, H3, Muted, P } from "@/components/typography";
 import { Badge } from "@/components/ui/badge";
@@ -14,7 +15,10 @@ export default async function EventDetails({
   const { eventId } = await params;
   const event = await getEvent(eventId);
   if (!event) notFound();
-  const roster = await getEventRoster(eventId);
+  const [roster, outreach] = await Promise.all([
+    getEventRoster(eventId),
+    getEventOutreach(eventId),
+  ]);
   const confirmed = roster.reduce(
     (sum, row) => sum + (row.bookingStatus === "confirmed" ? row.spots! : 0),
     0,
@@ -56,7 +60,14 @@ export default async function EventDetails({
             {event.location && ` · ${event.location}`}
           </Muted>
         </div>
-        <div className="flex gap-3">
+        <div className="flex flex-wrap gap-3">
+          <Button
+            nativeButton={false}
+            variant="outline"
+            render={<Link href={`/events/new?copy=${event.id}`} />}
+          >
+            Duplicate event
+          </Button>
           <Button
             nativeButton={false}
             variant="outline"
@@ -103,7 +114,7 @@ export default async function EventDetails({
           <P>Applications to review</P>
         </section>
       </div>
-      <EventRoster event={event} roster={roster} />
+      <EventRoster event={event} roster={roster} outreach={outreach} />
     </>
   );
 }
