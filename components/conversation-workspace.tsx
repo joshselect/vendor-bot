@@ -1,12 +1,21 @@
 "use client";
 
-import { getConversationMessages } from "@/actions/conversations";
+import {
+  getConversationMessages,
+  deleteFailedMessage,
+} from "@/actions/conversations";
 import type { getConversation } from "@/actions/conversations";
 import type { getVendorHistory } from "@/actions/vendors";
 import type { ConversationMessage } from "@/lib/conversation";
 import { ConversationReply } from "@/components/conversation-reply";
 import { ConversationDetails } from "@/components/conversation-details";
 import { Button } from "@/components/ui/button";
+import {
+  ContextMenu,
+  ContextMenuTrigger,
+  ContextMenuContent,
+  ContextMenuItem,
+} from "@/components/ui/context-menu";
 import {
   Sheet,
   SheetContent,
@@ -78,7 +87,11 @@ function MessageBody({
       </div>
     );
   if (content.type === "text" || content.type === "text.update")
-    return <p className="whitespace-pre-wrap wrap-anywhere">{content.text}</p>;
+    return (
+      <p className="w-fit max-w-full whitespace-pre-wrap wrap-anywhere">
+        {content.text.trim()}
+      </p>
+    );
   if (content.type === "attachment" || content.type === "voice")
     return (
       <a
@@ -141,6 +154,8 @@ export function ConversationWorkspace({
   initialPaymentMessage?: string;
 }) {
   const [messages, setMessages] = useState(initialPage.messages);
+  const [deletingMessage, setDeletingMessage] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState("");
   const [deletions, setDeletions] = useState(initialPage.deletedMessageIds);
   const [pageToken, setPageToken] = useState(initialPage.nextPageToken);
   const [firstItemIndex, setFirstItemIndex] = useState(1_000_000);
@@ -299,6 +314,11 @@ export function ConversationWorkspace({
           </Button>
         </div>
       )}
+      {deleteError && (
+        <p role="alert" className="border-b px-6 py-2 text-xs text-destructive">
+          {deleteError}
+        </p>
+      )}
       <div className="relative min-h-0 flex-1">
         {messages.length ? (
           <Virtuoso<ConversationMessage, HistoryContext>
@@ -343,13 +363,104 @@ export function ConversationWorkspace({
               );
               const status = {
                 received: "Received",
-                queued: "Sending",
+                queued: message.externalId?.startsWith("wamid.")
+                  ? "Accepted"
+                  : "Sending",
                 sent: "Sent",
                 delivered: "Delivered",
                 read: "Read",
                 failed: "Failed",
                 unknown: "Send unconfirmed",
               }[message.status];
+              const canDelete =
+                outgoing && !message.externalId &&
+                (message.status === "failed" || message.status === "unknown");
+              const bubble = (
+                <div
+                  className={cn(
+                    "max-w-[min(88%,560px)] rounded-[14px] px-4 py-3 text-sm leading-6",
+                    outgoing
+                      ? "rounded-br-sm bg-primary/10"
+                      : "rounded-bl-sm bg-sidebar-accent",
+                  )}
+                >
+                  {deleted ? (
+                    <p className="italic text-muted-foreground">
+                      Message deleted
+                    </p>
+                  ) : (
+                    <MessageBody
+                      content={message.content}
+                      chatId={chatId}
+                      messageId={message.externalId ?? message.id}
+                    />
+                  )}
+                  <div
+                    className={cn(
+                      "mt-1 flex items-center gap-1.5 text-[11px] leading-4 text-muted-foreground",
+                      outgoing && "justify-end",
+                    )}
+                  >
+                    <time dateTime={message.createdAt}>
+                      {new Date(message.createdAt).toLocaleTimeString("en-US", {
+                        timeZone: "America/New_York",
+                        hour: "numeric",
+                        minute: "2-digit",
+                      })}
+                    </time>
+                    {outgoing && !deleted && (
+                      <span
+                        role="img"
+                        aria-label={status}
+                        title={status}
+                        className={cn(
+                          (message.status === "failed" ||
+                            message.status === "unknown") && "text-destructive",
+                        )}
+                      >
+                        {message.status === "delivered" ||
+                        message.status === "read" ? (
+                          <ChecksIcon
+                            className={cn(
+                              "size-3.5",
+                              message.status === "read" && "text-primary",
+                            )}
+                          />
+                        ) : message.status === "sent" ? (
+                          <CheckIcon className="size-3.5" />
+                        ) : message.status === "failed" ||
+                          message.status === "unknown" ? (
+                          <WarningCircleIcon className="size-3.5" />
+                        ) : (
+                          <ClockIcon className="size-3.5" />
+                        )}
+                      </span>
+                    )}
+                  </div>
+                  {!deleted && message.error && (
+                    <p className="mt-2 text-xs text-destructive">
+                      {message.error}
+                    </p>
+                  )}
+                  {!outgoing &&
+                    !deleted &&
+                    conversation.vendor &&
+                    message.externalId &&
+                    (message.content.type === "attachment" ||
+                      message.content.type === "group") && (
+                      <button
+                        type="button"
+                        className="mt-2 text-xs text-primary underline-offset-4 hover:underline"
+                        onClick={() => {
+                          setPaymentMessage(message.externalId!);
+                          setDetailsOpen(true);
+                        }}
+                      >
+                        Create payment claim
+                      </button>
+                    )}
+                </div>
+              );
               return (
                 <div className="px-4 pb-4 sm:px-6">
                   {day !== previousDay && (
@@ -358,94 +469,47 @@ export function ConversationWorkspace({
                     </p>
                   )}
                   <div className={cn("flex", outgoing && "justify-end")}>
-                    <div
-                      className={cn(
-                        "max-w-[min(88%,560px)] rounded-[14px] px-4 py-3 text-sm leading-6",
-                        outgoing
-                          ? "rounded-br-sm bg-primary/10"
-                          : "rounded-bl-sm bg-sidebar-accent",
-                      )}
-                    >
-                      {deleted ? (
-                        <p className="italic text-muted-foreground">
-                          Message deleted
-                        </p>
-                      ) : (
-                        <MessageBody
-                          content={message.content}
-                          chatId={chatId}
-                          messageId={message.externalId ?? message.id}
+                    {canDelete ? (
+                      <ContextMenu>
+                        <ContextMenuTrigger
+                          render={bubble}
+                          className="select-text"
+                          tabIndex={0}
+                          aria-label="Failed message actions"
                         />
-                      )}
-                      <div
-                        className={cn(
-                          "mt-1 flex items-center gap-1.5 text-[11px] leading-4 text-muted-foreground",
-                          outgoing && "justify-end",
-                        )}
-                      >
-                        <time dateTime={message.createdAt}>
-                          {new Date(message.createdAt).toLocaleTimeString(
-                            "en-US",
-                            {
-                              timeZone: "America/New_York",
-                              hour: "numeric",
-                              minute: "2-digit",
-                            },
-                          )}
-                        </time>
-                        {outgoing && !deleted && (
-                          <span
-                            role="img"
-                            aria-label={status}
-                            title={status}
-                            className={cn(
-                              (message.status === "failed" ||
-                                message.status === "unknown") &&
-                                "text-destructive",
-                            )}
-                          >
-                            {message.status === "delivered" ||
-                            message.status === "read" ? (
-                              <ChecksIcon
-                                className={cn(
-                                  "size-3.5",
-                                  message.status === "read" && "text-primary",
-                                )}
-                              />
-                            ) : message.status === "sent" ? (
-                              <CheckIcon className="size-3.5" />
-                            ) : message.status === "failed" ||
-                              message.status === "unknown" ? (
-                              <WarningCircleIcon className="size-3.5" />
-                            ) : (
-                              <ClockIcon className="size-3.5" />
-                            )}
-                          </span>
-                        )}
-                      </div>
-                      {!deleted && message.error && (
-                        <p className="mt-2 text-xs text-destructive">
-                          {message.error}
-                        </p>
-                      )}
-                      {!outgoing &&
-                        !deleted &&
-                        conversation.vendor &&
-                        message.externalId &&
-                        (message.content.type === "attachment" ||
-                          message.content.type === "group") && (
-                          <button
-                            type="button"
-                            className="mt-2 text-xs text-primary underline-offset-4 hover:underline"
-                            onClick={() => {
-                              setPaymentMessage(message.externalId!);
-                              setDetailsOpen(true);
+                        <ContextMenuContent>
+                          <ContextMenuItem
+                            variant="destructive"
+                            disabled={Boolean(deletingMessage)}
+                            onClick={async () => {
+                              setDeletingMessage(message.id);
+                              setDeleteError("");
+                              try {
+                                const result = await deleteFailedMessage(
+                                  chatId,
+                                  message.id,
+                                );
+                                if (result.error) {
+                                  setDeleteError(result.error);
+                                  return;
+                                }
+                                setMessages((current) =>
+                                  current.filter((entry) => entry.id !== message.id),
+                                );
+                              } catch {
+                                setDeleteError("Message couldn't be deleted. Try again.");
+                              } finally {
+                                setDeletingMessage(null);
+                              }
                             }}
                           >
-                            Create payment claim
-                          </button>
-                        )}
-                    </div>
+                            {deletingMessage === message.id ? "Deleting…" : "Delete"}
+                          </ContextMenuItem>
+                        </ContextMenuContent>
+                      </ContextMenu>
+                    ) : (
+                      bubble
+                    )}
                   </div>
                 </div>
               );
@@ -476,6 +540,7 @@ export function ConversationWorkspace({
       </div>
       <ConversationReply
         chatId={chatId}
+        vendor={conversation.vendor}
         onMessage={(message) => {
           latestSend.current = message;
           knownIds.current.add(message.id);
