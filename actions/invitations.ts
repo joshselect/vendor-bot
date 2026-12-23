@@ -83,10 +83,14 @@ export async function inviteVendors(
       row!.chatId!,
       body,
       `invite:${eventId}:${row!.vendor.id}:${requestId}`,
+      "SELECT",
+      { eventId, vendorId: row!.vendor.id },
     );
     results.push({ vendorId: row!.vendor.id, error: result.error });
   }
   revalidatePath("/conversations");
   revalidatePath(`/events/${eventId}/invite`);
+  revalidatePath(`/events/${eventId}`);
+  revalidatePath("/follow-ups");
   return { error: "", results };
 }

@@ -240,8 +240,10 @@ export async function reviewPayment(
   } else return { error: "Choose verify or reject." };
   revalidatePath("/payments");
   revalidatePath(`/payments/${claimId}`);
+  revalidatePath("/follow-ups");
   revalidatePath(`/events/${row.event.id}`);
   revalidatePath(`/vendors/${row.application.vendorId}`);
+  revalidatePath("/vendors");
   revalidatePath("/conversations");
   revalidatePath("/");
   const [chat] = await db
@@ -320,7 +322,9 @@ export async function recordBookingPayment(
         "Already recorded, the booking is unavailable, or the refund exceeds the amount paid.",
     };
   revalidatePath(`/vendors/${row.application.vendorId}`);
+  revalidatePath("/vendors");
   revalidatePath(`/events/${row.application.eventId}`);
+  revalidatePath("/follow-ups");
   revalidatePath("/payments");
   revalidatePath("/");
   return { error: "" };

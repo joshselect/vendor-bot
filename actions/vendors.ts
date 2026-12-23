@@ -9,7 +9,7 @@ import {
   vendors,
   vendorNotes,
 } from "@/db/schema";
-import { desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
@@ -18,6 +18,32 @@ export async function getVendors() {
     .select()
     .from(vendors)
     .orderBy(vendors.shopName, vendors.lastName, vendors.firstName);
+}
+
+export async function getVendorEventHistory() {
+  return db
+    .select({
+      vendorId: applications.vendorId,
+      eventId: events.id,
+      name: events.name,
+      startsAt: events.startsAt,
+      timezone: events.timezone,
+      booked: sql<boolean>`coalesce(${bookings.status} = 'confirmed', false)`,
+      attended: sql<boolean>`${bookings.attendedAt} is not null`,
+    })
+    .from(events)
+    .leftJoin(applications, eq(applications.eventId, events.id))
+    .leftJoin(bookings, eq(bookings.applicationId, applications.id))
+    .where(
+      and(
+        inArray(events.status, ["open", "closed", "completed"]),
+        or(
+          eq(events.status, "completed"),
+          lt(sql`coalesce(${events.endsAt}, ${events.startsAt})`, sql`now()`),
+        ),
+      ),
+    )
+    .orderBy(desc(events.startsAt), events.name);
 }
 
 export async function getVendor(vendorId: string) {
@@ -161,6 +187,7 @@ export async function saveVendor(
     savedId = saved.id;
   }
   revalidatePath("/vendors");
+  revalidatePath("/follow-ups");
   revalidatePath(`/vendors/${savedId}`);
   revalidatePath(`/vendors/${savedId}/edit`);
   revalidatePath("/events/[eventId]", "page");

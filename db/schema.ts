@@ -208,6 +208,9 @@ export const messages = pgTable(
       .references(() => conversations.id),
     externalMessageId: text().unique(),
     requestKey: text().unique(),
+    eventId: uuid().references(() => events.id),
+    vendorId: uuid().references(() => vendors.id),
+    templateName: text(),
     direction: messageDirection().notNull(),
     body: text(),
     attachments: jsonb()
@@ -224,6 +227,7 @@ export const messages = pgTable(
   },
   (t) => [
     index("message_conversation_history").on(t.conversationId, t.createdAt),
+    index("message_event_history").on(t.eventId, t.createdAt),
   ],
 );
 
@@ -282,6 +286,20 @@ export const payments = pgTable(
     index("payment_booking").on(t.bookingId),
   ],
 );
+
+export type VendorAudienceFilters = {
+  search: string;
+  category: string | null;
+  eventId: string | null;
+  participation: "booked" | "attended";
+};
+
+export const vendorAudiences = pgTable("vendor_audiences", {
+  id: uuid().defaultRandom().primaryKey(),
+  name: text().notNull().unique(),
+  filters: jsonb().$type<VendorAudienceFilters>().notNull(),
+  createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+});
 
 export const vendorNotes = pgTable(
   "vendor_notes",

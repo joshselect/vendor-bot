@@ -19,7 +19,18 @@ import {
   validateVendorAnswer,
   inferVendorCategories,
 } from "@/lib/vendor-answers";
-import { and, desc, eq, inArray, like, ne, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  like,
+  lt,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 
 async function deliverReplies(chatId: string, messageId: string) {
@@ -63,7 +74,10 @@ export async function processRegistrationMessage(messageId: string) {
     .where(
       and(
         eq(conversations.id, conversation.id),
-        sql`(${conversations.processingUntil} is null or ${conversations.processingUntil} < now())`,
+        or(
+          isNull(conversations.processingUntil),
+          lt(conversations.processingUntil, sql`now()`),
+        ),
       ),
     )
     .returning({ id: conversations.id });

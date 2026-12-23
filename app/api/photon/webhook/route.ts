@@ -97,6 +97,7 @@ export async function POST(request: Request) {
     .set({ processedAt: new Date() })
     .where(eq(webhookEvents.id, event.id));
   revalidatePath("/conversations");
+  revalidatePath("/follow-ups");
   revalidatePath(`/conversations/${message.space.id}`);
   revalidatePath("/events/[eventId]", "page");
   revalidatePath("/payments");

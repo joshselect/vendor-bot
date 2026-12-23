@@ -128,6 +128,8 @@ export async function reviewApplication(
   revalidatePath(`/events/${row.event.id}`);
   revalidatePath(`/events/${row.event.id}/applications`);
   revalidatePath(`/vendors/${row.vendor.id}`);
+  revalidatePath("/vendors");
+  revalidatePath("/follow-ups");
   revalidatePath("/conversations");
   if (intent !== "review") {
     const [chat] = await db

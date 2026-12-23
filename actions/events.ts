@@ -182,6 +182,8 @@ export async function saveEventVendor(
   revalidatePath(`/events/${eventId}/applications`);
   revalidatePath(`/events/${eventId}/vendors/${values.vendorId}/edit`);
   revalidatePath(`/vendors/${values.vendorId}`);
+  revalidatePath("/vendors");
+  revalidatePath("/follow-ups");
   redirect(`/events/${eventId}`);
 }
 
@@ -307,6 +309,7 @@ export async function saveEvent(
     }
     revalidatePath("/events");
     revalidatePath(`/events/${currentEvent.id}`, "layout");
+    revalidatePath("/follow-ups");
     revalidatePath("/applications");
     revalidatePath("/payments");
     revalidatePath("/vendors");
@@ -325,8 +328,13 @@ export async function saveEvent(
   if (!allowedStatuses.includes(values.status)) {
     return { error: "Choose an event action before saving.", values };
   }
-  values.timezone = currentEvent?.timezone ?? "America/New_York";
-  if (values.location && values.location !== currentEvent?.location) {
+  const copyFromId = String(formData.get("copyFrom") ?? "");
+  const sourceEvent =
+    currentEvent ?? (copyFromId ? await getEvent(copyFromId) : undefined);
+  if (copyFromId && !sourceEvent)
+    return { error: "The source event no longer exists.", values };
+  values.timezone = sourceEvent?.timezone ?? "America/New_York";
+  if (values.location && values.location !== sourceEvent?.location) {
     const result = await resolveAddress(values.locationId);
     if (result.error) return { error: result.error, values };
     const address = result.addresses[0];
@@ -510,5 +518,7 @@ export async function saveEvent(
   revalidatePath("/events");
   revalidatePath("/applications");
   revalidatePath("/events/[eventId]/applications", "page");
+  revalidatePath("/vendors");
+  revalidatePath("/follow-ups");
   redirect("/events");
 }

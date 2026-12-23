@@ -11,6 +11,8 @@ import {
   gte,
   inArray,
   isNotNull,
+  isNull,
+  like,
   lte,
   or,
   sql,
@@ -32,7 +34,27 @@ import {
   conversations as conversationRecords,
   messages as messageRecords,
 } from "@/db/schema";
-import type { ConversationMessage, ReplyState } from "@/lib/conversation";
+import {
+  templateText,
+  type ConversationMessage,
+  type ReplyState,
+} from "@/lib/conversation";
+import {
+  getConversationTemplates,
+  sendConversationTemplate,
+} from "@/lib/templates";
+
+export async function getReplyTemplates() {
+  try {
+    return { templates: await getConversationTemplates(), error: "" };
+  } catch (error) {
+    console.error(
+      "Photon templates could not be loaded:",
+      error instanceof Error ? error.message : error,
+    );
+    return { templates: [], error: "Templates couldn't load. Try again." };
+  }
+}
 
 export async function getConversation(chatId: string) {
   if (!/^pho_spc_[0-9a-hjkmnp-tv-z]{26}$/.test(chatId)) notFound();
@@ -68,7 +90,7 @@ export async function getConversationMessages(
         platform: "whatsapp_business",
         resourceId: whatsappResourceId,
         excludeContentTypes:
-          "message.delete,message.read,space.typing.update,space.participants.update,space.profile.share,reaction,poll.update,poll.vote",
+          "message.delete,message.read,space.typing.update,space.profile.share,reaction,poll.vote",
         spaceId: chatId,
         order: "desc",
         pageSize: 50,
@@ -97,7 +119,10 @@ export async function getConversationMessages(
             messages.map((message) => message.id),
           ),
           and(
-            isNotNull(messageRecords.requestKey),
+            or(
+              isNotNull(messageRecords.requestKey),
+              like(messageRecords.externalMessageId, "wamid.%"),
+            ),
             oldest
               ? gte(messageRecords.createdAt, new Date(oldest))
               : undefined,
@@ -152,7 +177,7 @@ export async function getConversationDeletions(chatId: string) {
         order: "desc",
         pageToken,
         excludeContentTypes:
-          "attachment,group,message.read,message.update,poll,poll.update,poll.vote,reaction,space.background.update,space.participants.update,space.profile.share,space.typing.update,text,voice",
+          "attachment,group,message.read,message.update,poll,poll.vote,reaction,space.background.update,space.profile.share,space.typing.update,text,voice",
       },
     });
     const messages: Message[] = page.items;
@@ -212,7 +237,7 @@ export async function getConversationInbox(pageToken?: string) {
             pageSize: 1,
             order: "desc",
             excludeContentTypes:
-              "message.read,space.typing.update,space.participants.update,space.profile.share,reaction,poll.update,poll.vote",
+              "message.read,space.typing.update,space.profile.share,reaction,poll.vote",
           },
         });
         const last = page.items.find(
@@ -220,22 +245,32 @@ export async function getConversationInbox(pageToken?: string) {
             message.platform === "whatsapp_business",
         );
         if (last) await storeMessage(last, conversation.id);
-        const [outgoing] = await db
+        const [latest] = await db
           .select()
           .from(messageRecords)
           .where(
             and(
               eq(messageRecords.conversationId, conversation.id),
-              eq(messageRecords.direction, "outbound"),
-              inArray(messageRecords.status, ["sent", "delivered", "read"]),
+              or(
+                inArray(messageRecords.status, [
+                  "received",
+                  "sent",
+                  "delivered",
+                  "read",
+                ]),
+                and(
+                  eq(messageRecords.status, "queued"),
+                  like(messageRecords.externalMessageId, "wamid.%"),
+                ),
+              ),
             ),
           )
           .orderBy(desc(messageRecords.createdAt))
           .limit(1);
         const localLast =
-          outgoing &&
+          latest &&
           (!last ||
-            outgoing.createdAt.getTime() >= new Date(last.createdAt).getTime());
+            latest.createdAt.getTime() > new Date(last.createdAt).getTime());
         const deleted =
           last?.content.type === "message.delete" &&
           (last.status === "received" ||
@@ -249,14 +284,16 @@ export async function getConversationInbox(pageToken?: string) {
           handle: conversation.phone,
           matched: Boolean(vendor),
           needsReply: Boolean(
-            !localLast &&
-            last &&
-            !deleted &&
-            last.sentBy.platform === "whatsapp_business" &&
-            last.sentBy.id !== conversation.senderId,
+            localLast
+              ? latest.direction === "inbound"
+              : last &&
+                  !deleted &&
+                  last.sentBy.platform === "whatsapp_business" &&
+                  last.sentBy.id !== conversation.senderId,
           ),
           preview: localLast
-            ? outgoing.body || "Message"
+            ? latest.body ||
+              (latest.attachments.length ? "Attachment" : "Message")
             : deleted
               ? "Message deleted"
               : last?.content.type === "text" ||
@@ -272,7 +309,7 @@ export async function getConversationInbox(pageToken?: string) {
                         : "Conversation activity"
                   : "No messages yet.",
           updatedAt: localLast
-            ? outgoing.createdAt.toISOString()
+            ? latest.createdAt.toISOString()
             : last?.createdAt,
         };
       }),
@@ -295,6 +332,47 @@ export async function matchConversationVendor(
     .set({ vendorId })
     .where(eq(conversationRecords.externalConversationId, chatId));
   revalidatePath("/conversations");
+  revalidatePath("/follow-ups");
+  revalidatePath(`/conversations/${chatId}`);
+  return { error: "" };
+}
+
+export async function deleteFailedMessage(chatId: string, messageId: string) {
+  if (
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      messageId,
+    )
+  )
+    return { error: "Invalid message." };
+  const conversation = await ensureConversation(chatId);
+  const [deleted] = await db
+    .delete(messageRecords)
+    .where(
+      and(
+        eq(messageRecords.id, messageId),
+        eq(messageRecords.conversationId, conversation.id),
+        eq(messageRecords.direction, "outbound"),
+        isNull(messageRecords.externalMessageId),
+        inArray(messageRecords.status, ["failed", "unknown"]),
+      ),
+    )
+    .returning({ id: messageRecords.id, eventId: messageRecords.eventId });
+  if (!deleted) {
+    const [existing] = await db
+      .select({ id: messageRecords.id })
+      .from(messageRecords)
+      .where(
+        and(
+          eq(messageRecords.id, messageId),
+          eq(messageRecords.conversationId, conversation.id),
+        ),
+      );
+    if (existing)
+      return {
+        error: "Only failed attempts without a sent message can be deleted.",
+      };
+  }
+  if (deleted?.eventId) revalidatePath(`/events/${deleted.eventId}`);
   revalidatePath(`/conversations/${chatId}`);
   return { error: "" };
 }
@@ -304,7 +382,7 @@ export async function replyToConversation(
   _previous: ReplyState,
   formData: FormData,
 ): Promise<ReplyState> {
-  const text =
+  let text =
     typeof formData.get("message") === "string"
       ? String(formData.get("message")).trim()
       : "";
@@ -312,24 +390,52 @@ export async function replyToConversation(
     typeof formData.get("requestId") === "string"
       ? String(formData.get("requestId"))
       : "";
+  const templateId = String(formData.get("templateId") ?? "");
+  let requestKey = requestId;
   const failure = (error: string): ReplyState => ({
     error,
     text,
     requestId,
     message: null,
   });
-  if (!text || text.length > 4096)
+  if (!templateId && (!text || text.length > 4096))
     return failure("Enter a message with 1 to 4,096 characters.");
   if (!/^[0-9a-f-]{36}$/i.test(requestId))
     return failure("Reload this conversation before sending.");
-  const result = await sendConversationText(chatId, text, requestId);
+  let result: { error: string };
+  if (templateId) {
+    const { templates, error } = await getReplyTemplates();
+    if (error) return failure(error);
+    const selected = templates.find((template) => template.id === templateId);
+    if (!selected)
+      return failure(
+        "This template is no longer available. Choose another template.",
+      );
+    const values: Record<string, string> = {};
+    for (const variable of selected.variables) {
+      const value = String(formData.get(`variable.${variable}`) ?? "").trim();
+      if (!value || value.length > 1024)
+        return failure("Fill each template field with 1 to 1,024 characters.");
+      values[variable] = value;
+    }
+    text = templateText(selected, values);
+    requestKey = `template:${selected.id}:${requestId}`;
+    result = await sendConversationTemplate(
+      chatId,
+      selected,
+      values,
+      requestId,
+    );
+  } else {
+    result = await sendConversationText(chatId, text, requestId);
+  }
   const conversation = await ensureConversation(chatId);
   const [saved] = await db
     .select()
     .from(messageRecords)
     .where(
       and(
-        eq(messageRecords.requestKey, requestId),
+        eq(messageRecords.requestKey, requestKey),
         eq(messageRecords.conversationId, conversation.id),
       ),
     );
@@ -375,5 +481,6 @@ export async function updateConversation(
     })
     .where(eq(conversationRecords.id, conversation.id));
   revalidatePath(`/conversations/${chatId}`);
+  revalidatePath("/follow-ups");
   return { error: "" };
 }

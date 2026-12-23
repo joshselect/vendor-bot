@@ -10,7 +10,18 @@ import type {
   User,
   WhatsappBusinessMessage,
 } from "@photon-ai/api";
-import { and, eq, sql } from "drizzle-orm";
+import {
+  and,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
 import { cache } from "react";
 
 export const imageTypes = [
@@ -59,7 +70,10 @@ export const ensureConversation = cache(async (chatId: string) => {
       .select({ id: vendors.id })
       .from(vendors)
       .where(
-        sql`regexp_replace(${vendors.phone}, '\D', '', 'g') in (${peer.handle.replace(/\D/g, "")}, ${peer.handle.replace(/^\+1/, "")})`,
+        inArray(sql`regexp_replace(${vendors.phone}, '\D', '', 'g')`, [
+          peer.handle.replace(/\D/g, ""),
+          peer.handle.replace(/^\+1/, ""),
+        ]),
       )
       .limit(2);
     vendorId = matching.length === 1 ? matching[0].id : null;
@@ -89,7 +103,7 @@ export const ensureConversation = cache(async (chatId: string) => {
       },
     })
     .returning();
-  return conversation;
+  return { ...conversation, senderPhone: sender.handle };
 });
 
 export async function storeMessage(
@@ -137,24 +151,34 @@ export async function storeMessage(
         status: sql`case when ${messages.status} = 'read' and ${status} in ('sent', 'delivered', 'queued') then 'read'::message_status else ${status}::message_status end`,
         externalUpdatedAt: data.externalUpdatedAt,
         error:
-          status === "sent" || status === "delivered"
-            ? null
-            : messages.error,
+          status === "sent" || status === "delivered" ? null : messages.error,
       },
-      setWhere: sql`${messages.externalUpdatedAt} is null or ${messages.externalUpdatedAt} <= ${data.externalUpdatedAt}`,
-    })
-    .toSQL();
-  await db.$client.transaction((tx) => [
-    tx`select pg_advisory_xact_lock(hashtextextended(${message.id}, 0))`,
-    tx.query(write.sql, write.params),
+      setWhere: or(
+        isNull(messages.externalUpdatedAt),
+        lte(messages.externalUpdatedAt, data.externalUpdatedAt),
+      ),
+    });
+  await db.batch([
+    db.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${message.id}, 0))`,
+    ),
+    write,
   ]);
   if (direction === "inbound" && (body || attachments.length))
     await db
       .update(conversations)
       .set({
-        lastInboundAt: sql`greatest(${conversations.lastInboundAt}, ${data.createdAt})`,
+        lastInboundAt: data.createdAt,
       })
-      .where(eq(conversations.id, conversationId));
+      .where(
+        and(
+          eq(conversations.id, conversationId),
+          or(
+            isNull(conversations.lastInboundAt),
+            lt(conversations.lastInboundAt, data.createdAt),
+          ),
+        ),
+      );
   if (message.content.type === "message.read" && message.parentMessageId)
     await db
       .update(messages)
@@ -173,6 +197,7 @@ export async function sendConversationText(
   body: string,
   requestKey: string,
   sentBy = "SELECT",
+  outreach?: { eventId: string; vendorId: string },
 ) {
   if (!body.trim() || body.length > 4096)
     return { error: "Message must contain 1 to 4,096 characters." };
@@ -182,6 +207,8 @@ export async function sendConversationText(
     .values({
       conversationId: conversation.id,
       requestKey,
+      eventId: outreach?.eventId,
+      vendorId: outreach?.vendorId,
       direction: "outbound",
       body,
       sentBy,
@@ -214,7 +241,7 @@ export async function sendConversationText(
       pageSize: 1,
       order: "desc",
       excludeContentTypes:
-        "message.read,message.delete,space.typing.update,reaction,space.participants.update,space.profile.share",
+        "message.read,message.delete,space.typing.update,reaction,space.profile.share",
     },
   });
   const last: Message | undefined = incoming.items[0];
@@ -234,7 +261,7 @@ export async function sendConversationText(
   if (current.blockedAt || Date.now() - lastInboundAt >= 24 * 60 * 60 * 1000) {
     const error = current.blockedAt
       ? "This conversation is blocked."
-      : "The vendor needs to send a new message before you can reply.";
+      : "The 24-hour reply window has closed. Send an approved template or wait for a new message.";
     await db
       .update(messages)
       .set({ status: "failed", error })
@@ -264,15 +291,53 @@ export async function sendConversationText(
             ? "delivered"
             : "queued";
     // The dispatch webhook can arrive before sendMessage returns.
-    await db.$client.transaction((tx) => [
-      tx`select pg_advisory_xact_lock(hashtextextended(${message.id}, 0))`,
-      tx`with observed as (
-        delete from messages where "externalMessageId" = ${message.id} and id <> ${queued.id}::uuid and "requestKey" is null and direction = 'outbound'
-        returning status, "externalUpdatedAt"
-      ) update messages set "externalMessageId" = ${message.id},
-        status = coalesce((select status from observed where status = 'read' or "externalUpdatedAt" > ${message.updatedAt}::timestamptz limit 1), ${status}::message_status),
-        "externalUpdatedAt" = greatest(${message.updatedAt}::timestamptz, (select "externalUpdatedAt" from observed limit 1)),
-        "createdAt" = ${message.createdAt}::timestamptz, "sentAt" = ${message.createdAt}::timestamptz, error = null where id = ${queued.id}::uuid`,
+    const observed = db.$with("observed").as(
+      db
+        .delete(messages)
+        .where(
+          and(
+            eq(messages.externalMessageId, message.id),
+            ne(messages.id, queued.id),
+            isNull(messages.requestKey),
+            eq(messages.direction, "outbound"),
+          ),
+        )
+        .returning({
+          status: messages.status,
+          externalUpdatedAt: messages.externalUpdatedAt,
+        }),
+    );
+    const updatedAt = new Date(message.updatedAt);
+    const observedStatus = db
+      .select({ status: observed.status })
+      .from(observed)
+      .where(
+        or(
+          eq(observed.status, "read"),
+          gt(observed.externalUpdatedAt, updatedAt),
+        ),
+      )
+      .limit(1);
+    const observedUpdatedAt = db
+      .select({ updatedAt: observed.externalUpdatedAt })
+      .from(observed)
+      .limit(1);
+    await db.batch([
+      db.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${message.id}, 0))`,
+      ),
+      db
+        .with(observed)
+        .update(messages)
+        .set({
+          externalMessageId: message.id,
+          status: sql`coalesce((${observedStatus}), ${status}::message_status)`,
+          externalUpdatedAt: sql`greatest(${message.updatedAt}::timestamptz, (${observedUpdatedAt}))`,
+          createdAt: new Date(message.createdAt),
+          sentAt: new Date(message.createdAt),
+          error: null,
+        })
+        .where(eq(messages.id, queued.id)),
     ]);
     return {
       error:
