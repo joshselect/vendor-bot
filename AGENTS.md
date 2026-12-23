@@ -1,3 +1,7 @@
+## Browser verification
+
+- Use Google Chrome for browser work.
+
 <!-- BEGIN:nextjs-agent-rules -->
 
 ## This is NOT the Next.js you know
